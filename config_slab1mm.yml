@@ -1,0 +1,87 @@
+bids_dir: /nfs/khan/trainees/akhan488/cihr_zona/1mm_slab_dwi/gross_travelling_phantom/bids/
+derivatives: 
+ - /nfs/khan/trainees/akhan488/cihr_zona/1mm_slab_dwi/gross_travelling_phantom/derivatives
+
+
+
+pybids_inputs:
+  dwi:
+    filters:
+      suffix: dwi
+      extension: .nii.gz
+      datatype: dwi
+      desc: eddy
+    wildcards: 
+      - subject
+      - session
+  dseg:
+    filters:
+      suffix: dseg
+      extension: .nii.gz
+      datatype: anat
+      space: T2starw
+    wildcards: 
+      - subject
+      - session
+      - desc
+  xfm_to_dwi:
+    filters:
+      suffix: xfm
+      extension: .txt
+      datatype: dwi
+      from: T2starw
+      to: dwi
+      desc: itk
+    wildcards: 
+      - subject
+      - session
+
+
+
+downsample_res:
+#  - 0p2mm
+#  - 0p4mm
+#  - 0p5mm
+  - 1mm
+#  - 1p25mm
+  - 1p5mm
+  - 2mm
+
+tracking:
+  seedmask:
+    - brain
+#    - thFA0p3
+  select: 
+    - 50000
+  algo:
+    - det
+#    - prob
+
+
+bundles:
+  green:
+    radius: 2 # in mm, for the points below
+    xyz: #use mrtrix, View options, Focus, Position, copy button to get crosshair coords
+      - -5.15361,10.079,3.90594
+      - -8.68443,7.34303,5.05358
+
+clustering:
+  points:
+    - 100
+  scalargroups:
+    geom:
+      - coord0
+      - coord1
+      - coord2
+    all:
+      - FA
+      - AD
+      - RD
+      - ADC
+      - coord0
+      - coord1
+      - coord2
+
+connectome:
+  nodes: 
+    - GM

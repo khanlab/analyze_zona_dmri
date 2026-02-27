@@ -39,12 +39,29 @@ pybids_inputs:
       - session
 
 
+
+
+bundles:
+  h2:
+    radius: 2
+    xyz:
+      - 2.82276,2.65347,2.76471
+      - 2.86084,0.867307,0.979095
+  mtt:
+    radius: 2
+    xyz:
+      - 0.686622,5.53181,2.72451
+      - 0.226479,5.08324,-0.265407
+      - -0.505253,5.46024,-2.40071
+  
+
+     
 downsample_res:
   - 0p2mm
 #  - 0p4mm
-  - 0p5mm
+#  - 0p5mm
   - 1mm
-  - 1p25mm
+#  - 1p25mm
   - 1p5mm
   - 2mm
 
@@ -53,7 +70,8 @@ tracking:
     - brain
 #    - thFA0p3
   select: 
-    - 5000
+    - 10000
+    - 1000
   algo:
     - det
 #    - prob
@@ -79,3 +97,4 @@ clustering:
 connectome:
   nodes: 
     - GM
+    - WM

@@ -11,7 +11,8 @@ inputs = generate_inputs(
 )
 
 
-
+wildcard_constraints:
+    select='[0-9]+'
 root = "results"
 
 
@@ -33,6 +34,37 @@ def sidecar(path: Path, new_suffix: str) -> Path:
 
     return path.with_name(stem + new_suffix)
 
+rule all_tracks:
+    input:
+        metrics=inputs["dwi"].expand(
+            bids(
+                root=root,
+                suffix="{metric}.nii",
+                res="{res}",
+                datatype="dwi",
+                **inputs["dwi"].wildcards,
+            ),
+            metric=["FA", "ADC", "AD", "RD", "V1", "V2", "V3"],
+            res=config["downsample_res"],
+        ),
+        tracks=inputs["dwi"].expand(
+            bids(
+                root=root,
+                suffix="tracks.tck",
+                res="{res}",
+                seedmask="{seedmask}",
+                algo="{algo}",
+                select="{select}",
+                bundle="{bundle}",
+                datatype="dwi",
+                **inputs["dwi"].wildcards,
+            ),
+            res=config["downsample_res"],
+            seedmask=config["tracking"]["seedmask"],
+            select=config["tracking"]["select"],
+            algo=config["tracking"]["algo"],
+            bundle=config['bundles'].keys(),
+        ),
 
 
 rule all:
@@ -40,11 +72,13 @@ rule all:
         metrics=inputs["dwi"].expand(
             bids(
                 root=root,
+                res="{res}",
                 suffix="{metric}.nii",
                 datatype="dwi",
                 **inputs["dwi"].wildcards,
             ),
             metric=["FA", "ADC", "AD", "RD", "V1", "V2", "V3"],
+            res=config["downsample_res"],
         ),
         tracks=inputs["dwi"].expand(
             bids(
@@ -300,9 +334,43 @@ rule tracking:
     shell:
         "tckgen {input.dwi} -algorithm {params.algo} -select {wildcards.select} "
         "-seed_image {input.seed} "
+#        "-rk4 " #runge-kutta integration, normally sets step size to 0.25 voxel size
+        "-step 0.25 " #250 microns -- is the default step size if 1mm voxels 
+        "-maxlength 100 "
+        "-minlength 5 "
         "-mask {input.mask} "
         "{output.tck}"
 
+rule select_tck_by_bundle:
+    input:
+        tck=bids(
+            root=root,
+            suffix="tracks.tck",
+            res="{res}",
+            seedmask="{seedmask}",
+            algo="{algo,prob|det}",
+            select="{select}",
+            datatype="dwi",
+            **inputs["dwi"].wildcards,
+        ),
+    params:
+        includes=lambda wildcards: " ".join( "-include {xyz},{r}".format(r=config['bundles'][wildcards.bundle]['radius'],xyz=xyz) for xyz in config['bundles'][wildcards.bundle]['xyz']),
+    output:
+        tck=bids(
+            root=root,
+            suffix="tracks.tck",
+            res="{res}",
+            seedmask="{seedmask}",
+            algo="{algo,prob|det}",
+            select="{select}",
+            bundle="{bundle}",
+            datatype="dwi",
+            **inputs["dwi"].wildcards,
+        ),
+
+
+    shell:
+        "tckedit {params.includes} {input} {output}"
 
 rule resample_tck:
     input:
@@ -470,170 +538,172 @@ rule pca_kmeans:
 #-- dseg labels
 
 
-
-rule reslice_dseg_to_dwi:
-    """ uses existing itksnap rigid transform, may need non-linear for best match"""
-    input:
-        dseg = inputs['dseg'].path,
-        xfm = inputs['xfm_to_dwi'].path,
-        ref=bids(
-            root=root, suffix="FA.nii", res="{res}",
-            datatype="dwi", **inputs["dwi"].wildcards
-        ),
-
-    output:
-        dseg=bids(
-            root=root, suffix="dseg.nii.gz",desc="{desc}", res="{res}",
-            datatype="dwi", **inputs["dwi"].wildcards
-        ),
-    shell:
-        "antsApplyTransforms -d 3 -n NearestNeighbor -i {input.dseg} -t {input.xfm} -r {input.ref} -o {output.dseg} -u int"
+if 'dseg' in inputs:
 
 
-rule tck2connectome:
-    input:
-        tck=bids(
-            root=root,
-            suffix="tracks.tck",
-            res="{res}",
-            seedmask="{seedmask}",
-            algo="{algo}",
-            select="{select}",
-            datatype="dwi",
-            **inputs["dwi"].wildcards,
-        ),
-        dseg=bids(
-            root=root, suffix="dseg.nii.gz",desc="{desc}", res="{res}",
-            datatype="dwi", **inputs["dwi"].wildcards
-        ),
-    output:
-        connectome=bids(
-            root=root,
-            suffix="connectome.csv",
-            res="{res}",
-            seedmask="{seedmask}",
-            algo="{algo}",
-            select="{select}",
-            nodes="{desc}",
-            datatype="dwi",
-            **inputs["dwi"].wildcards,
-        ),
-        assignments=bids(
-            root=root,
-            suffix="assignments.txt",
-            res="{res}",
-            seedmask="{seedmask}",
-            algo="{algo}",
-            select="{select}",
-            nodes="{desc}",
-            datatype="dwi",
-            **inputs["dwi"].wildcards,
-        ),
+    rule reslice_dseg_to_dwi:
+        """ uses existing itksnap rigid transform, may need non-linear for best match"""
+        input:
+            dseg = inputs['dseg'].path,
+            xfm = inputs['xfm_to_dwi'].path,
+            ref=bids(
+                root=root, suffix="FA.nii", res="{res}",
+                datatype="dwi", **inputs["dwi"].wildcards
+            ),
 
-    shell:
-        "tck2connectome {input.tck} {input.dseg} {output.connectome} -out_assignments {output.assignments}"
+        output:
+            dseg=bids(
+                root=root, suffix="dseg.nii.gz",desc="{desc}", res="{res}",
+                datatype="dwi", **inputs["dwi"].wildcards
+            ),
+        shell:
+            "antsApplyTransforms -d 3 -n NearestNeighbor -i {input.dseg} -t {input.xfm} -r {input.ref} -o {output.dseg} -u int"
 
 
+    rule tck2connectome:
+        input:
+            tck=bids(
+                root=root,
+                suffix="tracks.tck",
+                res="{res}",
+                seedmask="{seedmask}",
+                algo="{algo}",
+                select="{select}",
+                datatype="dwi",
+                **inputs["dwi"].wildcards,
+            ),
+            dseg=bids(
+                root=root, suffix="dseg.nii.gz",desc="{desc}", res="{res}",
+                datatype="dwi", **inputs["dwi"].wildcards
+            ),
+        output:
+            connectome=bids(
+                root=root,
+                suffix="connectome.csv",
+                res="{res}",
+                seedmask="{seedmask}",
+                algo="{algo}",
+                select="{select}",
+                nodes="{desc}",
+                datatype="dwi",
+                **inputs["dwi"].wildcards,
+            ),
+            assignments=bids(
+                root=root,
+                suffix="assignments.txt",
+                res="{res}",
+                seedmask="{seedmask}",
+                algo="{algo}",
+                select="{select}",
+                nodes="{desc}",
+                datatype="dwi",
+                **inputs["dwi"].wildcards,
+            ),
 
-rule connectome2tck:
-    input:
-        tck=bids(
-            root=root,
-            suffix="tracks.tck",
-            res="{res}",
-            seedmask="{seedmask}",
-            algo="{algo}",
-            select="{select}",
-            datatype="dwi",
-            **inputs["dwi"].wildcards,
-        ),
-        assignments=bids(
-            root=root,
-            suffix="assignments.txt",
-            res="{res}",
-            seedmask="{seedmask}",
-            algo="{algo}",
-            select="{select}",
-            nodes="{desc}",
-            datatype="dwi",
-            **inputs["dwi"].wildcards,
-        ),
-    params:
-        bundle_prefix = lambda wildcards, output: str(Path(output.bundle_dir) / 'bundles_')
-    output:
-        bundle_dir=directory(bids(
-            root=root,
-            suffix="bundles",
-            res="{res}",
-            seedmask="{seedmask}",
-            algo="{algo}",
-            select="{select}",
-            nodes="{desc}",
-            datatype="dwi",
-            **inputs["dwi"].wildcards,
-        )),
-    shell:
-        "mkdir -p {output.bundle_dir} && "
-        "connectome2tck {input.tck} {input.assignments} {params.bundle_prefix}"
+        shell:
+            "tck2connectome {input.tck} {input.dseg} {output.connectome} -out_assignments {output.assignments}"
 
 
-rule connectome2tck_exemplars:
-    input:
-        tck=bids(
-            root=root,
-            suffix="tracks.tck",
-            res="{res}",
-            seedmask="{seedmask}",
-            algo="{algo}",
-            select="{select}",
-            datatype="dwi",
-            **inputs["dwi"].wildcards,
-        ),
-        assignments=bids(
-            root=root,
-            suffix="assignments.txt",
-            res="{res}",
-            seedmask="{seedmask}",
-            algo="{algo}",
-            select="{select}",
-            nodes="{desc}",
-            datatype="dwi",
-            **inputs["dwi"].wildcards,
-        ),
-        dseg=bids(
-            root=root, suffix="dseg.nii.gz",desc="{desc}", res="{res}",
-            datatype="dwi", **inputs["dwi"].wildcards
-        ),
 
-    output:
-        exemplars=bids(
-            root=root,
-            suffix="exemplars.tck",
-            res="{res}",
-            seedmask="{seedmask}",
-            algo="{algo}",
-            select="{select}",
-            nodes="{desc}",
-            datatype="dwi",
-            **inputs["dwi"].wildcards,
-        ),
-    shell:
-        "connectome2tck {input.tck} {input.assignments} {output.exemplars} "
-        " -files single -exemplars {input.dseg}"
-        
-rule label2mesh:
-    input:
-        dseg=bids(
-            root=root, suffix="dseg.nii.gz",desc="{desc}", res="{res}",
-            datatype="dwi", **inputs["dwi"].wildcards
-        ),
-    output:
-        dseg=bids(
-            root=root, suffix="dseg.obj",desc="{desc}", res="{res}",
-            datatype="dwi", **inputs["dwi"].wildcards
+    rule connectome2tck:
+        input:
+            tck=bids(
+                root=root,
+                suffix="tracks.tck",
+                res="{res}",
+                seedmask="{seedmask}",
+                algo="{algo}",
+                select="{select}",
+                datatype="dwi",
+                **inputs["dwi"].wildcards,
+            ),
+            assignments=bids(
+                root=root,
+                suffix="assignments.txt",
+                res="{res}",
+                seedmask="{seedmask}",
+                algo="{algo}",
+                select="{select}",
+                nodes="{desc}",
+                datatype="dwi",
+                **inputs["dwi"].wildcards,
+            ),
+        params:
+            bundle_prefix = lambda wildcards, output: str(Path(output.bundle_dir) / 'bundles_')
+        output:
+            bundle_dir=directory(bids(
+                root=root,
+                suffix="bundles",
+                res="{res}",
+                seedmask="{seedmask}",
+                algo="{algo}",
+                select="{select}",
+                nodes="{desc}",
+                datatype="dwi",
+                **inputs["dwi"].wildcards,
+            )),
+        shell:
+            "mkdir -p {output.bundle_dir} && "
+            "connectome2tck {input.tck} {input.assignments} {params.bundle_prefix}"
 
-        ),
-    shell:
-        "label2mesh {input} {output}"
+
+    rule connectome2tck_exemplars:
+        input:
+            tck=bids(
+                root=root,
+                suffix="tracks.tck",
+                res="{res}",
+                seedmask="{seedmask}",
+                algo="{algo}",
+                select="{select}",
+                datatype="dwi",
+                **inputs["dwi"].wildcards,
+            ),
+            assignments=bids(
+                root=root,
+                suffix="assignments.txt",
+                res="{res}",
+                seedmask="{seedmask}",
+                algo="{algo}",
+                select="{select}",
+                nodes="{desc}",
+                datatype="dwi",
+                **inputs["dwi"].wildcards,
+            ),
+            dseg=bids(
+                root=root, suffix="dseg.nii.gz",desc="{desc}", res="{res}",
+                datatype="dwi", **inputs["dwi"].wildcards
+            ),
+
+        output:
+            exemplars=bids(
+                root=root,
+                suffix="exemplars.tck",
+                res="{res}",
+                seedmask="{seedmask}",
+                algo="{algo}",
+                select="{select}",
+                nodes="{desc}",
+                datatype="dwi",
+                **inputs["dwi"].wildcards,
+            ),
+        shell:
+            "connectome2tck {input.tck} {input.assignments} {output.exemplars} "
+            " -files single -exemplars {input.dseg}"
+            
+    rule label2mesh:
+        input:
+            dseg=bids(
+                root=root, suffix="dseg.nii.gz",desc="{desc}", res="{res}",
+                datatype="dwi", **inputs["dwi"].wildcards
+            ),
+        output:
+            dseg=bids(
+                root=root, suffix="dseg.obj",desc="{desc}", res="{res}",
+                datatype="dwi", **inputs["dwi"].wildcards
+
+            ),
+        shell:
+            "label2mesh {input} {output}"
 
 
